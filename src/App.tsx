@@ -36,6 +36,8 @@ type Tab = 'checklist' | 'prospecting' | 'database';
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>('checklist');
   
   const [completedTasks, setCompletedTasks] = useState<ChecklistState>({});
@@ -50,6 +52,25 @@ export default function App() {
       setAuthLoading(false);
     });
   }, []);
+
+  const handleLogin = async () => {
+    setLoginLoading(true);
+    setLoginError(null);
+    try {
+      await loginWithGoogle();
+    } catch (error: any) {
+      console.error("Login failed:", error);
+      if (error.code === 'auth/popup-blocked') {
+        setLoginError("La ventana emergente fue bloqueada por el navegador. Por favor, permite ventanas emergentes.");
+      } else if (error.code === 'auth/popup-closed-by-user') {
+        setLoginError("Inicio de sesión cancelado.");
+      } else {
+        setLoginError("Ocurrió un error al intentar iniciar sesión. Intenta de nuevo.");
+      }
+    } finally {
+      setLoginLoading(false);
+    }
+  };
 
   // Sync Progress from Firestore
   useEffect(() => {
@@ -155,17 +176,52 @@ export default function App() {
           <p className="text-slate-500 mb-10 text-lg leading-relaxed">
             Ingresa para gestionar tu checklist de apertura y base de datos de talleres.
           </p>
+
+          <AnimatePresence mode="wait">
+            {loginError && (
+              <motion.div 
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                className="mb-6 p-4 bg-red-50 border border-red-100 text-red-600 text-sm rounded-xl font-medium"
+              >
+                {loginError}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <button
-            onClick={loginWithGoogle}
-            className="w-full flex items-center justify-center gap-4 bg-slate-900 text-white py-4 rounded-2xl font-bold hover:bg-slate-800 transition-all shadow-xl shadow-slate-200 active:scale-95 px-8"
+            onClick={handleLogin}
+            disabled={loginLoading}
+            className={`w-full flex items-center justify-center gap-4 py-4 rounded-2xl font-bold transition-all shadow-xl active:scale-95 px-8 ${
+              loginLoading 
+                ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none' 
+                : 'bg-slate-900 text-white hover:bg-slate-800 shadow-slate-200'
+            }`}
           >
-            <LogIn size={20} />
-            Continuar con Google
+            {loginLoading ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <LogIn size={20} />
+            )}
+            {loginLoading ? 'Iniciando sesión...' : 'Continuar con Google'}
           </button>
-          <p className="mt-8 text-[10px] text-slate-400 font-bold uppercase tracking-widest leading-loose">
-            Tus datos se guardarán automáticamente en la nube.<br/>
-            Seguro • Rápido • Profesional
-          </p>
+          
+          <div className="mt-8 flex flex-col gap-4">
+            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest leading-loose">
+              Tus datos se guardarán automáticamente en la nube.<br/>
+              Seguro • Rápido • Profesional
+            </p>
+            
+            {loginError?.includes('bloqueada') && (
+              <div className="p-4 bg-orange-50 rounded-xl text-left border border-orange-100">
+                <p className="text-[10px] font-bold text-orange-600 uppercase tracking-widest mb-1">💡 Tips para móvil:</p>
+                <p className="text-[11px] text-orange-700 leading-relaxed">
+                  Si estás en iPhone/Android y no abre nada, revisa la barra de direcciones o ajustes para habilitar "Ventanas emergentes" para este sitio.
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
