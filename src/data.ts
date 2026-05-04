@@ -1,4 +1,22 @@
-import { Phase } from "./types";
+import { Phase, Workshop } from "./types";
+
+export const workshopsData: Workshop[] = [
+  { id: "w1", name: "Repair Master", address: "Cam. Temuco-Labranza km 10", phone: "" },
+  { id: "w2", name: "Taller Nuevo-Car", address: "1 Norte 480, Labranza", phone: "9 3017 2718" },
+  { id: "w3", name: "Taller Villa La Florida", address: "Labranza", phone: "9 7106 2380" },
+  { id: "w4", name: "Taller Mecánico Labranza", address: "Camino a Labranza", phone: "" },
+  { id: "w5", name: "R&J Garage Performance", address: "Km 17,5, Rengalil", phone: "" },
+  { id: "w6", name: "Taller automotriz Pje. 1 Nte 498", address: "Pje. 1 Nte 498", phone: "" },
+  { id: "w7", name: "Portillo Sur", address: "Temuco", phone: "" },
+  { id: "w8", name: "Vila", address: "Temuco", phone: "" },
+  { id: "w9", name: "Gamada", address: "Temuco", phone: "" },
+  { id: "w10", name: "Cofre e Hijos", address: "Temuco", phone: "" },
+  { id: "w11", name: "Garage Urrutia", address: "Temuco", phone: "" },
+  { id: "w12", name: "Mejac Ferretería", address: "4 Oriente #159, Labranza", phone: "" },
+  { id: "w13", name: "PinturasPLC", address: "Villa Alegre 721, Padre Las Casas", phone: "" },
+  { id: "w14", name: "Mundo Pintura", address: "Longitudinal 2375, Padre Las Casas", phone: "" },
+  { id: "w15", name: "Centro Color", address: "Las Camelias 1354, Temuco", phone: "" },
+];
 
 export const checklistData: Phase[] = [
   {

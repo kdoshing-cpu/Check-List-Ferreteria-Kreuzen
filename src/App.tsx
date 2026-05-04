@@ -1,47 +1,125 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
 import { useState, useEffect, useMemo } from 'react';
 import { 
-  CheckCircle2, 
-  Circle, 
-  ChevronRight, 
-  Info, 
-  LayoutDashboard, 
-  Package, 
-  Store, 
-  Gavel, 
-  Rocket,
-  ExternalLink,
   Menu,
   X,
-  Target
+  CheckCircle2,
+  ClipboardList,
+  Database,
+  ListTodo,
+  LogOut,
+  LogIn,
+  Loader2,
+  LayoutDashboard
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { checklistData } from './data';
-import { ChecklistState, Phase } from './types';
+import { ChecklistState, Phase, ProspectingEntry } from './types';
+import ChecklistView from './components/ChecklistView';
+import ProspectingView from './components/ProspectingView';
+import DatabaseView from './components/DatabaseView';
+import { auth, db, loginWithGoogle, logout, OperationType, handleFirestoreError } from './firebase';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { 
+  doc, 
+  onSnapshot, 
+  setDoc, 
+  serverTimestamp, 
+  collection, 
+  query, 
+  where, 
+  orderBy,
+  addDoc
+} from 'firebase/firestore';
+
+type Tab = 'checklist' | 'prospecting' | 'database';
 
 export default function App() {
-  const [completedTasks, setCompletedTasks] = useState<ChecklistState>(() => {
-    const saved = localStorage.getItem('pintura-labranza-checklist');
-    return saved ? JSON.parse(saved) : {};
-  });
-
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<Tab>('checklist');
+  
+  const [completedTasks, setCompletedTasks] = useState<ChecklistState>({});
+  const [prospections, setProspections] = useState<ProspectingEntry[]>([]);
   const [activePhaseIndex, setActivePhaseIndex] = useState(0);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
+  // Auth Listener
   useEffect(() => {
-    localStorage.setItem('pintura-labranza-checklist', JSON.stringify(completedTasks));
-  }, [completedTasks]);
+    return onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      setAuthLoading(false);
+    });
+  }, []);
 
-  const toggleTask = (taskId: string) => {
-    setCompletedTasks(prev => ({
-      ...prev,
-      [taskId]: !prev[taskId]
-    }));
+  // Sync Progress from Firestore
+  useEffect(() => {
+    if (!user) {
+      setCompletedTasks({});
+      return;
+    }
+
+    const docRef = doc(db, 'userProgress', user.uid);
+    return onSnapshot(docRef, (snapshot) => {
+      if (snapshot.exists()) {
+        setCompletedTasks(snapshot.data().completedTasks || {});
+      }
+    }, (error) => {
+      handleFirestoreError(error, OperationType.GET, `userProgress/${user.uid}`);
+    });
+  }, [user]);
+
+  // Sync Prospections from Firestore
+  useEffect(() => {
+    if (!user) {
+      setProspections([]);
+      return;
+    }
+
+    const q = query(
+      collection(db, 'prospections'),
+      where('userId', '==', user.uid),
+      orderBy('createdAt', 'desc')
+    );
+
+    return onSnapshot(q, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({
+        ...doc.data(),
+        id: doc.id
+      })) as ProspectingEntry[];
+      setProspections(data);
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'prospections');
+    });
+  }, [user]);
+
+  const toggleTask = async (taskId: string) => {
+    if (!user) return;
+    const newTasks = { ...completedTasks, [taskId]: !completedTasks[taskId] };
+    
+    try {
+      await setDoc(doc(db, 'userProgress', user.uid), {
+        userId: user.uid,
+        completedTasks: newTasks,
+        updatedAt: serverTimestamp()
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `userProgress/${user.uid}`);
+    }
+  };
+
+  const saveProspecting = async (entry: Omit<ProspectingEntry, 'id' | 'createdAt'>) => {
+    if (!user) return;
+    
+    try {
+      await addDoc(collection(db, 'prospections'), {
+        ...entry,
+        userId: user.uid,
+        createdAt: serverTimestamp()
+      });
+      setActiveTab('database');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'prospections');
+    }
   };
 
   const getPhaseProgress = (phase: Phase) => {
@@ -53,32 +131,67 @@ export default function App() {
   const totalProgress = useMemo(() => {
     const allTasks = checklistData.flatMap(p => p.tasks);
     const completed = allTasks.filter(t => completedTasks[t.id]).length;
-    return (completed / allTasks.length) * 100;
+    return allTasks.length > 0 ? (completed / allTasks.length) * 100 : 0;
   }, [completedTasks]);
 
-  const activePhase = checklistData[activePhaseIndex];
-  const selectedTask = activePhase.tasks.find(t => t.id === selectedTaskId);
+  if (authLoading) {
+    return (
+      <div className="h-screen w-full flex items-center justify-center bg-slate-50">
+        <Loader2 className="w-8 h-8 text-brand animate-spin" />
+      </div>
+    );
+  }
 
-  // Set first task as selected by default when entering a phase
-  useEffect(() => {
-    if (activePhase.tasks.length > 0) {
-      setSelectedTaskId(activePhase.tasks[0].id);
-    }
-  }, [activePhaseIndex]);
+  if (!user) {
+    return (
+      <div className="h-screen w-full flex flex-col items-center justify-center bg-slate-50 p-6">
+        <div className="max-w-md w-full bg-white p-10 rounded-3xl shadow-2xl shadow-slate-200 text-center border border-slate-100">
+          <div className="w-20 h-20 bg-brand rounded-3xl mx-auto mb-8 flex items-center justify-center shadow-lg shadow-orange-200">
+            <LayoutDashboard size={40} className="text-white" />
+          </div>
+          <h1 className="text-3xl font-extrabold text-slate-900 mb-2 tracking-tight">
+            Pintura <span className="text-brand">Labranza</span> Pro
+          </h1>
+          <p className="text-slate-500 mb-10 text-lg leading-relaxed">
+            Ingresa para gestionar tu checklist de apertura y base de datos de talleres.
+          </p>
+          <button
+            onClick={loginWithGoogle}
+            className="w-full flex items-center justify-center gap-4 bg-slate-900 text-white py-4 rounded-2xl font-bold hover:bg-slate-800 transition-all shadow-xl shadow-slate-200 active:scale-95 px-8"
+          >
+            <LogIn size={20} />
+            Continuar con Google
+          </button>
+          <p className="mt-8 text-[10px] text-slate-400 font-bold uppercase tracking-widest leading-loose">
+            Tus datos se guardarán automáticamente en la nube.<br/>
+            Seguro • Rápido • Profesional
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="h-screen bg-slate-50 text-slate-800 flex flex-col overflow-hidden font-sans">
       {/* Mobile Header */}
       <header className="lg:hidden bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between sticky top-0 z-30 shrink-0">
-        <h1 className="font-bold tracking-tight text-slate-900 uppercase">
+        <h1 className="font-bold tracking-tight text-slate-900 uppercase text-sm">
           Ferretería <span className="text-brand">Labranza</span>
         </h1>
-        <button 
-          onClick={() => setIsSidebarOpen(true)}
-          className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
-        >
-          <Menu className="w-6 h-6" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button 
+            onClick={logout}
+            className="p-2 text-slate-400 hover:text-red-500 transition-colors"
+          >
+            <LogOut size={20} />
+          </button>
+          <button 
+            onClick={() => setIsSidebarOpen(true)}
+            className="p-2 hover:bg-slate-100 rounded-lg transition-colors text-slate-600"
+          >
+            <Menu className="w-6 h-6" />
+          </button>
+        </div>
       </header>
 
       <div className="flex flex-1 overflow-hidden">
@@ -100,7 +213,7 @@ export default function App() {
                       FERRETERÍA <span className="text-brand">LABRANZA</span>
                     </h1>
                     <p className="text-[10px] text-slate-400 mt-1 uppercase tracking-widest font-bold">
-                      Checklist de Implementación
+                      Panel de Control
                     </p>
                   </div>
                   <button 
@@ -112,51 +225,85 @@ export default function App() {
                 </div>
               </div>
 
+              {/* View Switches */}
+              <div className="px-4 py-4 space-y-1 shrink-0 border-b border-slate-800/50">
+                <p className="px-2 text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-2">Secciones</p>
+                <button
+                  onClick={() => { setActiveTab('checklist'); setIsSidebarOpen(false); }}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-all ${activeTab === 'checklist' ? 'bg-slate-800 text-brand' : 'text-slate-400 hover:text-white'}`}
+                >
+                  <ListTodo size={18} />
+                  <span className="text-sm font-semibold">Checklist</span>
+                </button>
+                <button
+                  onClick={() => { setActiveTab('prospecting'); setIsSidebarOpen(false); }}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-all ${activeTab === 'prospecting' ? 'bg-slate-800 text-brand' : 'text-slate-400 hover:text-white'}`}
+                >
+                  <ClipboardList size={18} />
+                  <span className="text-sm font-semibold">Nueva Prospección</span>
+                </button>
+                <button
+                  onClick={() => { setActiveTab('database'); setIsSidebarOpen(false); }}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-all ${activeTab === 'database' ? 'bg-slate-800 text-brand' : 'text-slate-400 hover:text-white'}`}
+                >
+                  <Database size={18} />
+                  <span className="text-sm font-semibold">Base de Datos</span>
+                </button>
+              </div>
+
               <div className="px-6 py-4 text-[10px] font-bold text-slate-500 uppercase tracking-widest shrink-0">
-                Hoja de Ruta
+                {activeTab === 'checklist' ? 'Fases de Apertura' : 'Información'}
               </div>
 
               <nav className="flex-1 overflow-y-auto py-2">
-                {checklistData.map((phase, idx) => {
-                  const progress = getPhaseProgress(phase);
-                  const isActive = activePhaseIndex === idx;
-                  return (
-                    <button
-                      key={phase.id}
-                      onClick={() => {
-                        setActivePhaseIndex(idx);
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center px-6 py-4 transition-all border-l-4 ${
-                        isActive 
-                          ? 'bg-brand text-white border-brand-dark' 
-                          : 'hover:bg-slate-800 border-transparent'
-                      }`}
-                    >
-                      <span className={`w-6 h-6 rounded flex items-center justify-center text-xs mr-3 font-bold shrink-0 ${
-                        isActive ? 'bg-brand-dark' : 'bg-slate-700'
-                      }`}>
-                        0{idx + 1}
-                      </span>
-                      <div className="flex flex-col text-left min-w-0">
-                        <span className={`text-sm font-semibold truncate ${isActive ? 'text-white' : 'text-slate-300'}`}>
-                          {phase.title.replace(/FASE \d+ — /, '')}
+                {activeTab === 'checklist' ? (
+                  checklistData.map((phase, idx) => {
+                    const progress = getPhaseProgress(phase);
+                    const isActive = activePhaseIndex === idx;
+                    return (
+                      <button
+                        key={phase.id}
+                        onClick={() => {
+                          setActivePhaseIndex(idx);
+                          setIsSidebarOpen(false);
+                        }}
+                        className={`w-full flex items-center px-6 py-4 transition-all border-l-4 ${
+                          isActive 
+                            ? 'bg-brand text-white border-brand-dark' 
+                            : 'hover:bg-slate-800 border-transparent'
+                        }`}
+                      >
+                        <span className={`w-6 h-6 rounded flex items-center justify-center text-xs mr-3 font-bold shrink-0 ${
+                          isActive ? 'bg-brand-dark' : 'bg-slate-700'
+                        }`}>
+                          0{idx + 1}
                         </span>
-                        <span className={`text-[10px] ${isActive ? 'opacity-70' : 'text-slate-500'}`}>
-                          {phase.subtitle}
-                        </span>
-                      </div>
-                      {progress === 100 && !isActive && (
-                        <CheckCircle2 className="w-3 h-3 ml-auto text-emerald-500 shrink-0" />
-                      )}
-                    </button>
-                  );
-                })}
+                        <div className="flex flex-col text-left min-w-0">
+                          <span className={`text-sm font-semibold truncate ${isActive ? 'text-white' : 'text-slate-300'}`}>
+                            {phase.title.replace(/FASE \d+ — /, '')}
+                          </span>
+                          <span className={`text-[10px] ${isActive ? 'opacity-70' : 'text-slate-500'}`}>
+                            {phase.subtitle}
+                          </span>
+                        </div>
+                        {progress === 100 && !isActive && (
+                          <CheckCircle2 className="w-3 h-3 ml-auto text-emerald-500 shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="px-6 text-xs text-slate-400 leading-relaxed italic">
+                    {activeTab === 'prospecting' 
+                      ? 'Rellena este formulario durante tus visitas para identificar la demanda real de los talleres.'
+                      : 'Aquí puedes ver el consolidado de todos los talleres identificados y su estado actual.'}
+                  </div>
+                )}
               </nav>
 
               <div className="p-6 bg-slate-950 shrink-0">
                 <div className="flex justify-between items-center mb-2">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Progreso Total</span>
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Progreso Global</span>
                   <span className="text-xs font-bold text-brand">{Math.round(totalProgress)}%</span>
                 </div>
                 <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
@@ -167,165 +314,45 @@ export default function App() {
                     transition={{ duration: 1 }}
                   />
                 </div>
-                <button
-                  onClick={() => {
-                    if (confirm('¿Reiniciar todo el progreso?')) setCompletedTasks({});
-                  }}
-                  className="mt-4 w-full py-2 text-[10px] font-bold text-slate-500 hover:text-white transition-colors border border-slate-800 rounded uppercase tracking-tighter"
-                >
-                  Reiniciar Progreso
-                </button>
+                
+                <div className="mt-6 flex items-center gap-3 px-2 border-t border-slate-800 pt-6">
+                  {user.photoURL && (
+                    <img src={user.photoURL} className="w-8 h-8 rounded-full border border-slate-700" alt="Avatar" />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-bold truncate text-slate-200">{user.displayName}</p>
+                    <button onClick={logout} className="text-[10px] font-bold text-slate-500 hover:text-red-400 flex items-center gap-1 uppercase tracking-tighter mt-0.5">
+                      <LogOut size={10} /> Cerrar Sesión
+                    </button>
+                  </div>
+                </div>
               </div>
             </motion.aside>
           )}
         </AnimatePresence>
 
         {/* Content Wrapper */}
-        <div className="flex-1 flex flex-col min-w-0 bg-slate-50">
-          <header className="bg-white border-b border-slate-200 px-6 lg:px-8 py-6 flex flex-col sm:flex-row justify-between items-center gap-4 shrink-0">
-            <div className="flex flex-col text-center sm:text-left">
-              <h2 className="text-2xl font-bold text-slate-900 leading-tight">
-                Fase {activePhaseIndex + 1}: {activePhase.title.replace(/FASE \d+ — /, '')}
-              </h2>
-              <p className="text-sm text-slate-500">{activePhase.subtitle} • Gestión estratégica de apertura</p>
-            </div>
-            <div className="flex gap-2 w-full sm:w-auto">
-              {activePhaseIndex > 0 && (
-                <button 
-                  onClick={() => setActivePhaseIndex(prev => prev - 1)}
-                  className="flex-1 sm:flex-none px-4 py-2 border border-slate-200 rounded text-sm font-medium hover:bg-slate-50 transition-colors"
-                >
-                  Anterior
-                </button>
-              )}
-              {activePhaseIndex < checklistData.length - 1 ? (
-                <button 
-                  onClick={() => setActivePhaseIndex(prev => prev + 1)}
-                  className="flex-1 sm:flex-none px-4 py-2 bg-sidebar text-white rounded text-sm font-medium hover:bg-brand transition-colors"
-                >
-                  Siguiente Fase
-                </button>
-              ) : (
-                <div className="flex-1 sm:flex-none px-4 py-2 bg-emerald-600 text-white rounded text-sm font-medium">
-                  Plan Finalizado
-                </div>
-              )}
-            </div>
-          </header>
-
-          <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
-            {/* Task Area */}
-            <div className="flex-1 overflow-y-auto p-6 lg:p-8 space-y-4">
-              {activePhase.tasks.map((task) => {
-                const isCompleted = completedTasks[task.id];
-                const isSelected = selectedTaskId === task.id;
-                return (
-                  <div
-                    key={task.id}
-                    onClick={() => setSelectedTaskId(task.id)}
-                    className={`flex items-start p-4 bg-white border border-slate-200 rounded-lg shadow-sm transition-all cursor-pointer group ${
-                      isSelected ? 'ring-4 ring-orange-50 border-brand' : 'hover:border-orange-200'
-                    }`}
-                  >
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleTask(task.id);
-                      }}
-                      className={`w-5 h-5 rounded border-2 mr-4 mt-0.5 flex items-center justify-center transition-all shrink-0 ${
-                        isCompleted 
-                          ? 'bg-brand border-brand text-white shadow-[0_0_8px_rgba(249,115,22,0.5)]' 
-                          : 'border-slate-300'
-                      }`}
-                    >
-                      {isCompleted && <CheckCircle2 className="w-3 h-3" />}
-                    </button>
-                    <div className="flex-1 min-w-0">
-                      <h4 className={`font-bold transition-all ${
-                        isCompleted ? 'text-slate-400 line-through' : 'text-slate-900 group-hover:text-brand'
-                      }`}>
-                        {task.title}
-                      </h4>
-                      <p className="text-xs text-slate-500 mt-1 truncate">
-                        {task.description}
-                      </p>
-                    </div>
-                    {isSelected && (
-                      <ChevronRight className="w-4 h-4 text-brand ml-2 shrink-0" />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Right Info Panel */}
-            <aside className="w-full lg:w-96 bg-slate-100 border-l border-slate-200 p-6 lg:p-8 overflow-y-auto shrink-0 flex flex-col">
-              <AnimatePresence mode="wait">
-                {selectedTaskId && selectedTask ? (
-                  <motion.div
-                    key={selectedTask.id}
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
-                    className="space-y-6"
-                  >
-                    <div className="bg-brand text-white p-6 rounded-xl shadow-lg relative overflow-hidden">
-                      <div className="relative z-10">
-                        <h3 className="text-lg font-bold mb-2">Guía Estratégica</h3>
-                        <p className="text-sm opacity-90 leading-relaxed italic">
-                          "{selectedTask.title}"
-                        </p>
-                      </div>
-                      <div className="absolute -right-4 -bottom-4 text-white opacity-10">
-                        <Info size={100} />
-                      </div>
-                    </div>
-
-                    <div className="space-y-6">
-                      <div className="border-l-2 border-brand pl-4">
-                        <h5 className="text-[10px] font-bold text-slate-400 uppercase mb-2 tracking-widest">
-                          Explicación Paso a Paso
-                        </h5>
-                        <p className="text-sm text-slate-700 leading-relaxed font-medium">
-                          {selectedTask.description}
-                        </p>
-                      </div>
-
-                      {selectedTask.links && selectedTask.links.length > 0 && (
-                        <div className="p-4 bg-white rounded border border-slate-200 shadow-sm">
-                          <div className="flex items-center text-[10px] text-slate-400 font-bold uppercase mb-3 tracking-widest">
-                            <ExternalLink size={12} className="mr-1.5" /> Enlaces Útiles
-                          </div>
-                          <div className="space-y-2">
-                            {selectedTask.links.map((link, idx) => (
-                              <a
-                                key={idx}
-                                href={link.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center gap-2 text-xs text-blue-600 hover:text-brand font-semibold transition-colors"
-                              >
-                                <ChevronRight size={10} className="text-slate-300" />
-                                {link.label}
-                              </a>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </motion.div>
-                ) : (
-                  <div className="h-full flex flex-col items-center justify-center text-slate-400 space-y-4">
-                    <div className="p-4 bg-white rounded-full shadow-sm">
-                      <Target size={32} className="opacity-20" />
-                    </div>
-                    <p className="text-xs font-bold uppercase tracking-widest">Selecciona un hito</p>
-                    <p className="text-[10px] text-center px-6">Haz clic en una tarea para ver su guía de implementación paso a paso.</p>
-                  </div>
-                )}
-              </AnimatePresence>
-            </aside>
-          </div>
+        <div className="flex-1 flex flex-col min-w-0 bg-slate-50 overflow-hidden">
+          <main className="flex-1 overflow-y-auto relative">
+            {activeTab === 'checklist' && (
+              <ChecklistView 
+                activePhaseIndex={activePhaseIndex}
+                setActivePhaseIndex={setActivePhaseIndex}
+                completedTasks={completedTasks}
+                toggleTask={toggleTask}
+              />
+            )}
+            {activeTab === 'prospecting' && (
+              <div className="p-6 lg:p-10">
+                <ProspectingView onSave={saveProspecting} />
+              </div>
+            )}
+            {activeTab === 'database' && (
+              <div className="p-6 lg:px-10 py-10 max-w-6xl mx-auto w-full">
+                <DatabaseView prospections={prospections} />
+              </div>
+            )}
+          </main>
         </div>
       </div>
 
